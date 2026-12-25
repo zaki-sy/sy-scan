@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>SY Scan（提出物の読み取り）</title>
+<style>
+* { box-sizing: border-box; }
+body { font-family: 'Hiragino Sans','Yu Gothic','Meiryo',sans-serif; margin: 0; padding: 12px; background: #f4f6fa; color: #111827; line-height: 1.5; }
+main { max-width: 560px; margin: 0 auto; }
+h1 { font-size: 20px; color: #1e3a5f; text-align: center; margin: 0 0 8px; }
+#target { font-size: 18px; font-weight: 800; text-align: center; color: #1e3a5f; margin-bottom: 8px; overflow-wrap: anywhere; }
+button { font: inherit; font-size: 20px; font-weight: 800; width: 100%; padding: 14px; border: 0; border-radius: 10px; background: #1e3a5f; color: #fff; }
+button:disabled { background: #9aa8bd; }
+#view { position: relative; display: none; }
+video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #000; border-radius: 10px; }
+#frame { position: absolute; inset: 22%; border: 4px solid #fff; border-radius: 12px; pointer-events: none; }
+#state { font-size: 20px; font-weight: 800; text-align: center; padding: 12px; border-radius: 10px; background: #e4e9f2; margin: 10px 0; overflow-wrap: anywhere; }
+#state.ok { background: #d5f2df; color: #14532d; }
+#state.ng { background: #fdeceb; color: #a52a1e; }
+#count { font-size: 18px; font-weight: 800; margin: 6px 0; }
+#ids { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+#ids button { width: auto; min-width: 58px; font-size: 18px; padding: 8px 10px; background: #1e8449; }
+.note { font-size: 14px; color: #4b5563; margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📷 提出物の読み取り</h1>
+  <div id="target"></div>
+  <button id="start">カメラを始める</button>
+  <div id="view"><video id="video" playsinline muted></video><div id="frame"></div></div>
+  <div id="state">ボタンを押し、「許可」を選んでください。</div>
+  <div id="count">読んだ人：0人</div>
+  <div id="ids"></div>
+  <p class="note">まちがえて読んだ番号は、押すと取り消せます。</p>
+  <button id="send" disabled>チェックに入れる</button>
+  <p class="note" id="sendNote" style="margin-top:8px;"></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx" crossorigin="anonymous"></script>
+<script>
+/* QRの中身：SYSC1|学年|組|番号|提出物名（名前は入れない）
+   アプリからは # のうしろで「どの提出物か」を受け取る。# のうしろはサーバーに送られない。 */
+var $ = function(id) { return document.getElementById(id); };
+var params = new URLSearchParams(location.hash.slice(1));
+var target = { grade: params.get('g') || '', cls: params.get('c') || '', item: params.get('n') || '' };
+var hasTarget = !!(target.grade && target.cls && target.item);
+var returnUrl = params.get('r') || '';
+// もどり先は Google のアプリだけにする
+if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/(exec|dev)(\?[A-Za-z0-9_=&-]*)?$/.test(returnUrl)) returnUrl = '';
+
+var storeKey = 'sy_scan_' + location.hash;
+var ids = [];
+try { ids = JSON.parse(sessionStorage.getItem(storeKey)) || []; } catch (e) {}
+
+var video = $('video');
+var canvas = document.createElement('canvas');
+var ctx = canvas.getContext('2d', { willReadFrequently: true });
+var audio = null, stream = null, running = false, reading = false;
+var lastText = '', lastSeenAt = 0;
+
+function same(a, b) { return String(a).normalize('NFKC').trim() === String(b).normalize('NFKC').trim(); }
+function show(text, kind) { $('state').textContent = text; $('state').className = kind || ''; }
+
+function beep(ok) {
+  if (!audio) return;
+  var o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = ok ? 1200 : 300;
+  g.gain.value = 0.2;
+  o.connect(g); g.connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + (ok ? 0.12 : 0.4));
+}
+
+function render() {
+  ids.sort(function(a, b) { return a - b; });
+  try { sessionStorage.setItem(storeKey, JSON.stringify(ids)); } catch (e) {}
+  $('count').textContent = '読んだ人：' + ids.length + '人';
+  $('ids').textContent = '';
+  ids.forEach(function(id) {
+    var b = document.createElement('button');
+    b.textContent = id + '番';
+    b.onclick = function() {
+      ids = ids.filter(function(x) { return x !== id; });
+      show(id + '番を取り消しました。');
+      render();
+    };
+    $('ids').appendChild(b);
+  });
+  $('send').disabled = !(ids.length && hasTarget && returnUrl);
+}
+
+function handle(text) {
+  var now = Date.now();
+  var repeated = text === lastText && now - lastSeenAt < 1500;
+  lastText = text;
+  lastSeenAt = now;
+  if (repeated) return;   // 映しつづけている間は1回だけ
+
+  var p = text.split('|');
+  var id = Number(p[3]);
+  if (p[0] !== 'SYSC1' || p.length < 5 || !Number.isInteger(id) || id < 1) {
+    beep(false); show('✕ 提出物のQRではありません。', 'ng'); return;
+  }
+  var item = p.slice(4).join('|');
+  if (hasTarget && !(same(p[1], target.grade) && same(p[2], target.cls))) {
+    beep(false); show('✕ ' + p[1] + '年' + p[2] + '組のQRです。入れていません。', 'ng'); return;
+  }
+  if (hasTarget && !same(item, target.item)) {
+    beep(false); show('✕ 「' + item + '」のQRです。入れていません。', 'ng'); return;
+  }
+  if (ids.indexOf(id) >= 0) { show(id + '番は、もう読みました。', 'ok'); return; }
+  ids.push(id);
+  beep(true);
+  show('✓ ' + id + '番', 'ok');
+  render();
+}
+
+function loop() {
+  if (!running) { reading = false; return; }
+  if (video.readyState >= 2 && video.videoWidth) {
+    // 真ん中の正方形だけを、細かいまま読む
+    var side = Math.min(video.videoWidth, video.videoHeight);
+    var size = Math.min(side, 800);
+    canvas.width = canvas.height = size;
+    ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, size, size);
+    var hit = jsQR(ctx.getImageData(0, 0, size, size).data, size, size, { inversionAttempts: 'dontInvert' });
+    if (hit && hit.data) handle(hit.data);
+  }
+  setTimeout(loop, 60);
+}
+
+function startCamera() {
+  return navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+  }).then(function(s) {
+    stream = s;
+    video.srcObject = s;
+    $('view').style.display = 'block';
+    return video.play();
+  }).then(function() {
+    running = true;
+    $('start').style.display = 'none';
+    show('QRを、白いわくに映してください。');
+    if (!reading) { reading = true; loop(); }
+  }).catch(function(e) {
+    stopCamera();
+    $('start').style.display = '';
+    $('start').disabled = false;
+    show('✕ カメラを使えませんでした。ブラウザの設定でカメラを許可してください。（' + e.name + ' / ' + e.message + '）', 'ng');
+  });
+}
+function stopCamera() {
+  running = false;
+  if (stream) stream.getTracks().forEach(function(t) { t.stop(); });
+  stream = null;
+}
+
+$('start').onclick = function() {
+  if (typeof jsQR === 'undefined') { show('✕ 読み取りの部品を取りこめませんでした。ネットのつながりを確かめて、開き直してください。', 'ng'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { show('✕ このブラウザではカメラを使えません。Safari か Chrome で開いてください。', 'ng'); return; }
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+  this.disabled = true;
+  show('カメラを準備しています…');
+  startCamera();
+};
+
+// 画面をはなれたらカメラを止め、もどったら動かす
+document.addEventListener('visibilitychange', function() {
+  if (document.hidden) {
+    if (stream) { stopCamera(); video.dataset.resume = '1'; }
+  } else if (video.dataset.resume) {
+    delete video.dataset.resume;
+    startCamera();
+  }
+});
+
+function buildReturnUrl() {
+  var q = new URLSearchParams();
+  q.set('scan', '1');
+  q.set('g', target.grade);
+  q.set('c', target.cls);
+  q.set('n', target.item);
+  q.set('ids', ids.join(','));
+  return returnUrl + '#' + q.toString();
+}
+$('send').onclick = function() {
+  stopCamera();
+  location.href = buildReturnUrl();
+};
+
+$('target').textContent = hasTarget ? target.grade + '年' + target.cls + '組　' + target.item : '（お試し：どのQRでも読みます）';
+if (!hasTarget || !returnUrl) $('sendNote').textContent = 'チェックに入れるには、SY Submit Checker の「📷 スキャン」から開いてください。';
+render();
+</script>
+</body>
+</html>
