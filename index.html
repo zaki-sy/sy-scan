@@ -38,7 +38,7 @@ video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; backgro
   <p class="note">まちがえて読んだ番号は、押すと取り消せます。</p>
   <button id="send" disabled>チェックに入れる</button>
   <p class="note" id="sendNote" style="margin-top:8px;"></p>
-  <p class="note" style="text-align:right;">SY Scan ver.1.1</p>
+  <p class="note" style="text-align:right;">SY Scan ver.1.2</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx" crossorigin="anonymous"></script>
@@ -52,6 +52,9 @@ var hasTarget = !!(target.grade && target.cls && target.item);
 var returnUrl = params.get('r') || '';
 // もどり先は Google のアプリだけにする
 if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/(exec|dev)(\?[A-Za-z0-9_=&-]*)?$/.test(returnUrl)) returnUrl = '';
+
+// パソコンへ転送するときの合言葉（パソコンの画面のQRから開いたときだけ入っている）
+var token = /^[a-f0-9]{16}$/.test(params.get('t') || '') ? params.get('t') : '';
 
 var storeKey = 'sy_scan_' + location.hash;
 var ids = [];
@@ -187,6 +190,7 @@ function buildReturnUrl() {
   q.set('n', target.item);
   q.set('d', target.deadline);
   q.set('ids', ids.join(','));
+  if (token) q.set('t', token);
   return returnUrl + '#' + q.toString();
 }
 $('send').onclick = function() {
@@ -195,6 +199,7 @@ $('send').onclick = function() {
 };
 
 $('target').textContent = hasTarget ? target.grade + '年' + target.cls + '組　' + target.item : '（お試し：どのQRでも読みます）';
+if (token) $('send').textContent = 'パソコンへ転送する';
 if (!hasTarget || !returnUrl) $('sendNote').textContent = 'チェックに入れるには、SY Submit Checker の「📷 スキャン」から開いてください。';
 render();
 </script>
