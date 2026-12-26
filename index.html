@@ -44,7 +44,6 @@ video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; backgro
   <div id="target"></div>
   <div class="note" style="margin:0 0 4px;">読んだ人に入れるもの</div>
   <div class="marks" id="kind"><button data-k="s" class="wide">提出だけ</button><button data-k="A">A</button><button data-k="B">B</button><button data-k="C">C</button><button data-k="r" class="wide">再提出</button></div>
-  <div class="marks" id="sign"><button data-g="+">＋</button><button data-g="">つけない</button><button data-g="-">−</button></div>
   <button id="start">カメラを始める</button>
   <div id="view"><video id="video" playsinline muted></video><div id="frame"></div><button id="zoom"></button></div>
   <div id="state">ボタンを押し、「許可」を選んでください。</div>
@@ -54,7 +53,7 @@ video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; backgro
   <p class="note">まちがえて読んだ番号は、押すと取り消せます。評価を変えるときは、上で選び直して、もう一度読みます。</p>
   <button id="send" disabled>チェックに入れる</button>
   <p class="note" id="sendNote" style="margin-top:8px;"></p>
-  <p class="note" style="text-align:right;">SY Scan ver.2.0</p>
+  <p class="note" style="text-align:right;">SY Scan ver.2.1</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx" crossorigin="anonymous"></script>
@@ -75,10 +74,10 @@ var live = /^[a-f0-9]{16}$/.test(params.get('l') || '') ? params.get('l') : '';
 var token = /^[a-f0-9]{16}$/.test(params.get('t') || '') ? params.get('t') : '';
 var RELAY_URL = 'https://script.google.com/macros/s/AKfycbx2mR7P1OxbmKsmWIsP5xkNEt9yvJZA4HHQ_CfD1Xq3KTLGuE5f3wYjENKOYa9-FWP_/exec';
 
-/* marks：番号 → 印（s＝提出だけ　r＝再提出　A+〜C-）　at：番号 → 何回目の変更で入れたか
+/* marks：番号 → 印（s＝提出だけ　r＝再提出　A・B・C＝評価）　at：番号 → 何回目の変更で入れたか
    ver：変更のたびに増える番号　got：パソコンが受け取った ver */
 var storeKey = 'sy_scan2_' + location.hash;
-var st = { marks: {}, at: {}, ver: 1, got: 0, kind: 's', sign: '', dev: '' };
+var st = { marks: {}, at: {}, ver: 1, got: 0, kind: 's', dev: '' };
 try { st = Object.assign(st, JSON.parse(sessionStorage.getItem(storeKey))); } catch (e) {}
 if (!st.dev) st.dev = Array.from(crypto.getRandomValues(new Uint8Array(4)), function(n) { return ('0' + n.toString(16)).slice(-2); }).join('');
 function save() { try { sessionStorage.setItem(storeKey, JSON.stringify(st)); } catch (e) {} }
@@ -104,7 +103,6 @@ function beep(ok) {
   o.start(); o.stop(audio.currentTime + (ok ? 0.12 : 0.4));
 }
 
-function currentMark() { return /^[ABC]$/.test(st.kind) ? st.kind + st.sign : st.kind; }
 function markLabel(m) { return m === 's' ? '提出' : (m === 'r' ? '再提出' : m); }
 function idList() { return Object.keys(st.marks).map(Number).sort(function(a, b) { return a - b; }); }
 function marksText(ids) { return ids.map(function(id) { return id + ':' + st.marks[id]; }).join(','); }
@@ -134,14 +132,8 @@ function render() {
 
 function renderMarks() {
   document.querySelectorAll('#kind button').forEach(function(b) { b.classList.toggle('on', b.dataset.k === st.kind); });
-  var graded = /^[ABC]$/.test(st.kind);
-  document.querySelectorAll('#sign button').forEach(function(b) {
-    b.disabled = !graded;
-    b.classList.toggle('on', graded && b.dataset.g === st.sign);
-  });
 }
-$('kind').onclick = function(e) { var b = e.target.closest('button'); if (b) { st.kind = b.dataset.k; st.sign = ''; save(); renderMarks(); } };
-$('sign').onclick = function(e) { var b = e.target.closest('button'); if (b) { st.sign = b.dataset.g; save(); renderMarks(); } };
+$('kind').onclick = function(e) { var b = e.target.closest('button'); if (b) { st.kind = b.dataset.k; save(); renderMarks(); } };
 
 /* ===== パソコンへ、読むたびに送る =====
    毎回、読んだ分を全部送る（順番が入れかわったり、2回とどいたりしても困らないように）。
@@ -218,7 +210,7 @@ function handle(text) {
   if (hasTarget && !same(item, target.item)) {
     beep(false); show('✕ 「' + item + '」のQRです。入れていません。', 'ng'); return;
   }
-  var mark = currentMark();
+  var mark = st.kind;
   if (st.marks[id] === mark) { show(id + '番は、もう読みました。', 'ok'); return; }
   st.marks[id] = mark;
   st.at[id] = st.ver + 1;
